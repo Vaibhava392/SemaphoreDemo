@@ -1,0 +1,243 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Semaphore Interactive Module</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      margin: 20px;
+    }
+    .container {
+      display: flex;
+      gap: 40px;
+    }
+    .theory, .simulation {
+      flex: 1;
+    }
+    .box {
+      padding: 10px;
+      border: 1px solid #ccc;
+      margin-bottom: 15px;
+      border-radius: 5px;
+    }
+    .threads {
+      display: flex;
+      gap: 5px;
+      flex-wrap: wrap;
+    }
+    .thread {
+      width: 30px;
+      height: 30px;
+      border: 1px solid #333;
+      border-radius: 4px;
+      text-align: center;
+      line-height: 30px;
+      font-size: 14px;
+    }
+    .running {
+      background-color: #aaffaa;
+    }
+    .waiting {
+      background-color: #ffaaaa;
+    }
+  </style>
+</head>
+<body>
+
+  <h1>Semaphore Interactive Module</h1>
+  <div class="container">
+    <!-- Theory / Explanation Panel -->
+    <div class="theory">
+      <div class="box">
+        <h2>What is a Semaphore?</h2>
+        <p>
+          A semaphore is a synchronization primitive used to control access to a shared resource by multiple threads or processes.  
+          It maintains a non-negative integer count. Two basic atomic operations are defined:
+        </p>
+        <ul>
+          <li><strong>P / wait / down</strong>: decrement the count. If the count becomes negative, block until it becomes positive again.</li>
+          <li><strong>V / signal / up</strong>: increment the count. If there are threads waiting, wake one up.</li>
+        </ul>
+        <p>
+          Semaphores come in two main categories: <em>binary semaphores</em> (count is 0 or 1, like a lock) and <em>counting semaphores</em> (count ≥ 0).  
+          For more reference, see e.g. the Oracle docs on semaphores. :contentReference[oaicite:0]{index=0}
+        </p>
+      </div>
+
+      <div class="box">
+        <h2>How this simulation works</h2>
+        <ul>
+          <li>You can set the initial semaphore count (number of “permits” available).</li>
+          <li>Start a number of “threads” that will attempt to acquire (P) and then later release (V) the semaphore.</li>
+          <li>The visualization shows which threads are running (holding a permit) and which are waiting.</li>
+        </ul>
+      </div>
+    </div>
+
+    <!-- Simulation Panel -->
+    <div class="simulation">
+      <div class="box">
+        <label for="initialCount">Initial Semaphore Count (permits): </label>
+        <input type="number" id="initialCount" value="2" min="0" />
+        <button id="initializeBtn">Initialize</button>
+      </div>
+
+      <div class="box">
+        <label for="numThreads">Number of Threads to spawn: </label>
+        <input type="number" id="numThreads" value="5" min="1" />
+        <button id="spawnBtn">Spawn Threads</button>
+      </div>
+
+      <div class="box">
+        <h3>Semaphore State</h3>
+        <p>Current count (available permits): <span id="semCount">–</span></p>
+        <p>Running threads (holding a permit): <span id="runningCount">0</span></p>
+        <p>Waiting threads: <span id="waitingCount">0</span></p>
+      </div>
+
+      <div class="box">
+        <h3>Threads View</h3>
+        <div class="threads" id="threadsContainer"></div>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    // Simulation logic
+    class Semaphore {
+      constructor(count) {
+        this.count = count;
+        this.queue = [];  // queue of pending resolvers
+      }
+
+      async acquire(threadId) {
+        if (this.count > 0) {
+          this.count--;
+          return Promise.resolve();
+        } else {
+          // Must wait
+          return new Promise(resolve => {
+            this.queue.push(resolve);
+          });
+        }
+      }
+
+      release() {
+        this.count++;
+        if (this.queue.length > 0) {
+          const resolver = this.queue.shift();
+          // Immediately consume a permit
+          this.count--;
+          resolver();
+        }
+      }
+
+      get waitingCount() {
+        return this.queue.length;
+      }
+    }
+
+    // DOM elements
+    const initialCountInput = document.getElementById('initialCount');
+    const initializeBtn = document.getElementById('initializeBtn');
+    const numThreadsInput = document.getElementById('numThreads');
+    const spawnBtn = document.getElementById('spawnBtn');
+    const semCountSpan = document.getElementById('semCount');
+    const runningCountSpan = document.getElementById('runningCount');
+    const waitingCountSpan = document.getElementById('waitingCount');
+    const threadsContainer = document.getElementById('threadsContainer');
+
+    let semaphore = null;
+    let threads = [];  // track thread objects
+
+    // Thread representation
+    class SimThread {
+      constructor(id) {
+        this.id = id;
+        this.state = 'new'; // 'waiting', 'running', 'done'
+        this.element = document.createElement('div');
+        this.element.classList.add('thread');
+        this.element.innerText = id;
+        threadsContainer.appendChild(this.element);
+      }
+
+      updateVisual() {
+        this.element.classList.remove('waiting', 'running');
+        if (this.state === 'waiting') {
+          this.element.classList.add('waiting');
+        } else if (this.state === 'running') {
+          this.element.classList.add('running');
+        }
+      }
+
+      async run() {
+        this.state = 'waiting';
+        this.updateVisual();
+        waitingCountSpan.innerText = semaphore.waitingCount;
+
+        await semaphore.acquire(this.id);
+
+        this.state = 'running';
+        this.updateVisual();
+        semCountSpan.innerText = semaphore.count;
+        runningCountSpan.innerText = threads.filter(t => t.state === 'running').length;
+        waitingCountSpan.innerText = semaphore.waitingCount;
+
+        // Simulate doing some work
+        const workTime = 1000 + Math.random()*2000;
+        await new Promise(res => setTimeout(res, workTime));
+
+        // Release permit
+        semaphore.release();
+        this.state = 'done';
+        this.updateVisual();
+        semCountSpan.innerText = semaphore.count;
+        runningCountSpan.innerText = threads.filter(t => t.state === 'running').length;
+        waitingCountSpan.innerText = semaphore.waitingCount;
+      }
+    }
+
+    function resetSimulation() {
+      threads = [];
+      threadsContainer.innerHTML = '';
+      semCountSpan.innerText = '–';
+      runningCountSpan.innerText = '0';
+      waitingCountSpan.innerText = '0';
+    }
+
+    initializeBtn.addEventListener('click', () => {
+      const c = parseInt(initialCountInput.value);
+      if (isNaN(c) || c < 0) {
+        alert('Enter a nonnegative integer for initial count.');
+        return;
+      }
+      semaphore = new Semaphore(c);
+      resetSimulation();
+      semCountSpan.innerText = semaphore.count;
+    });
+
+    spawnBtn.addEventListener('click', () => {
+      if (!semaphore) {
+        alert('First initialize the semaphore.');
+        return;
+      }
+      const n = parseInt(numThreadsInput.value);
+      if (isNaN(n) || n < 1) {
+        alert('Enter at least 1 thread to spawn.');
+        return;
+      }
+      for (let i = 1; i <= n; i++) {
+        const t = new SimThread(i);
+        threads.push(t);
+        t.run();
+      }
+    });
+
+    // Auto-initialize
+    initializeBtn.click();
+  </script>
+
+</body>
+</html>
